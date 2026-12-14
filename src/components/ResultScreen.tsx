@@ -38,14 +38,14 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
 
   const handleShareWithKakis = async () => {
     const resultTitle = `${profile.language} — ${profile.archetype}`;
-    const shareText = `My Singapore Love Language is ${resultTitle}! One small island, 5 ways to love it back. What’s yours? Discover yours & visit the revamped Singapore City Gallery: ${GALLERY_INFO.campaignUrl}`;
+    const shareText = `My Singapore Love Language is ${resultTitle}! One small island, 5 ways to love it back. What’s yours? Discover yours & visit the revamped Singapore City Gallery: ${GALLERY_INFO.shareUrl}`;
 
     if (navigator.share) {
       try {
         await navigator.share({
           title: 'What’s Your Singapore Love Language?',
           text: shareText,
-          url: GALLERY_INFO.campaignUrl,
+          url: GALLERY_INFO.shareUrl,
         });
         return;
       } catch (err) {

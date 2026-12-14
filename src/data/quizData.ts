@@ -423,4 +423,5 @@ export const GALLERY_INFO = {
   mapsUrl: 'https://www.google.com/maps/search/?api=1&query=Singapore+City+Gallery+069118',
   campaignUrl: 'https://www.ura.gov.sg/get-involved/singapore-city-gallery/',
   campaignUrlDisplay: 'ura.gov.sg/get-involved/singapore-city-gallery/',
+  shareUrl: 'https://sgll-one.vercel.app/',
 };
