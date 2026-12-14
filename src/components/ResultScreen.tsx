@@ -9,7 +9,11 @@ import {
   getPairComparison,
 } from '../data/quizData';
 import { LoveLanguageStampSvg } from './svg/LoveLanguageStamps';
-import { downloadResultCardPng } from '../utils/renderResultCardPng';
+import {
+  downloadResultCardPng,
+  generateResultCardFile,
+  triggerBlobDownload,
+} from '../utils/renderResultCardPng';
 import { VisitorFooter } from './VisitorFooter';
 
 interface ResultScreenProps {
@@ -26,6 +30,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
   const [friendLanguage, setFriendLanguage] = useState<LoveLanguageId>(defaultFriend);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
 
   const comparison = getPairComparison(winner, friendLanguage);
 
@@ -33,36 +38,15 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
     setToastMessage(msg);
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3000);
   };
 
-  const handleShareWithKakis = async () => {
-    const resultTitle = `${profile.language} — ${profile.archetype}`;
-    const shareText = `My Singapore Love Language is ${resultTitle}! One small island, 5 ways to love it back. What’s yours? Discover yours & visit the revamped Singapore City Gallery: ${GALLERY_INFO.shareUrl}`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: 'What’s Your Singapore Love Language?',
-          text: shareText,
-          url: GALLERY_INFO.shareUrl,
-        });
-        return;
-      } catch (err) {
-        // If user cancelled native share sheet, don't overwrite clipboard unexpectedly
-        if (err instanceof Error && err.name === 'AbortError') {
-          return;
-        }
-      }
-    }
-
+  const copyToClipboard = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(shareText);
-      showToast('Copied to clipboard!');
+      await navigator.clipboard.writeText(text);
     } catch {
-      // Fallback copy via temporary textarea
       const textarea = document.createElement('textarea');
-      textarea.value = shareText;
+      textarea.value = text;
       textarea.setAttribute('readonly', '');
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
@@ -70,7 +54,78 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
       textarea.select();
       document.execCommand('copy');
       document.body.removeChild(textarea);
+    }
+  };
+
+  const handleShareWithKakis = async () => {
+    if (isSharing) return;
+    setIsSharing(true);
+
+    const resultTitle = `${profile.language} — ${profile.archetype}`;
+    const shareText = `My Singapore Love Language is ${resultTitle}! One small island, 5 ways to love it back. What’s yours? Discover yours & visit the revamped Singapore City Gallery: ${GALLERY_INFO.shareUrl}`;
+
+    try {
+      const { file, blob, filename } = await generateResultCardFile(profile);
+
+      if (navigator.share) {
+        const canShareWithFile =
+          typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
+
+        if (canShareWithFile) {
+          try {
+            await navigator.share({
+              title: 'What’s Your Singapore Love Language?',
+              text: shareText,
+              url: GALLERY_INFO.shareUrl,
+              files: [file],
+            });
+            return;
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') {
+              return;
+            }
+            // Some share sheets reject `url` alongside `files`; retry with text + file
+            try {
+              await navigator.share({
+                title: 'What’s Your Singapore Love Language?',
+                text: shareText,
+                files: [file],
+              });
+              return;
+            } catch (retryErr) {
+              if (retryErr instanceof Error && retryErr.name === 'AbortError') {
+                return;
+              }
+            }
+          }
+        }
+
+        // Browser supports Web Share without file attachments
+        try {
+          await navigator.share({
+            title: 'What’s Your Singapore Love Language?',
+            text: shareText,
+            url: GALLERY_INFO.shareUrl,
+          });
+          triggerBlobDownload(blob, filename);
+          showToast('Result card saved to attach!');
+          return;
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            return;
+          }
+        }
+      }
+
+      // Desktop / fallback: copy share message + download the 4:3 PNG card so user can attach it
+      await copyToClipboard(shareText);
+      triggerBlobDownload(blob, filename);
+      showToast('Copied to clipboard! Result card saved to attach.');
+    } catch {
+      await copyToClipboard(shareText);
       showToast('Copied to clipboard!');
+    } finally {
+      setIsSharing(false);
     }
   };
 
@@ -79,7 +134,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
     setIsDownloading(true);
     try {
       await downloadResultCardPng(profile);
-      showToast('Result card saved!');
+      showToast('4:3 result card saved!');
     } catch {
       showToast('Unable to save image in this browser. Try taking a screenshot!');
     } finally {
@@ -106,122 +161,117 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 sm:pt-6 pb-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-          {/* LEFT COLUMN: Ornate Vintage Singapore Postal Specimen Result Card */}
-          <div className="lg:col-span-6">
-            <article
-              className="stamp-perforated rounded-2xl p-3 sm:p-4 max-w-xl mx-auto"
-              aria-label="Your Singapore Love Language Result Card"
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-3 sm:pt-6 pb-8 space-y-8">
+        {/* TOP HERO SPECIMEN: 4:3 Vintage Singapore Postal Specimen Result Card */}
+        <article
+          className="stamp-perforated rounded-2xl p-3 sm:p-4 max-w-3xl mx-auto"
+          aria-label="Your Singapore Love Language Result Card"
+        >
+          {/* Inner Engraved 4:3 Postcard Frame */}
+          <div
+            className="rounded-xl border-2 overflow-hidden bg-[#FCF9F2] flex flex-col sm:aspect-[4/3]"
+            style={{ borderColor: profile.accentHex }}
+          >
+            {/* Specimen Header Band */}
+            <div
+              className="px-4 py-2.5 sm:py-3 border-b border-[#231F1A] text-center shrink-0"
+              style={{ backgroundColor: profile.accentBgHex }}
             >
-              {/* Inner Engraved Frame */}
-              <div
-                className="rounded-xl border-2 overflow-hidden bg-[#FCF9F2]"
-                style={{ borderColor: profile.accentHex }}
+              <p className="font-mono text-[10px] sm:text-xs font-medium tracking-widest uppercase text-[#231F1A]">
+                Singapore City Gallery — Official Love Language Specimen
+              </p>
+              <p
+                className="font-mono text-[10px] sm:text-[11px] tracking-wider mt-0.5 font-medium"
+                style={{ color: profile.accentHex }}
               >
-                {/* Specimen Header Band */}
-                <div
-                  className="px-4 py-3 border-b border-[#231F1A] text-center"
-                  style={{ backgroundColor: profile.accentBgHex }}
+                {profile.specimenCode}
+              </p>
+            </div>
+
+            {/* 4:3 Postcard Split Body (Horizontal on sm+, stacked on narrow mobile for legibility) */}
+            <div className="flex-1 p-5 sm:p-6 md:p-7 grid grid-cols-1 sm:grid-cols-12 gap-5 sm:gap-6 items-center">
+              {/* Left Column: Stamp Emblem & Title */}
+              <div className="sm:col-span-5 flex flex-col items-center text-center sm:border-r sm:border-[#E3D9C6] sm:pr-5">
+                <LoveLanguageStampSvg
+                  language={profile.id}
+                  className="w-28 h-28 sm:w-32 sm:h-32 md:w-36 md:h-36 drop-shadow-[0_3px_0_rgba(35,31,26,0.12)]"
+                />
+                <p
+                  className="font-mono text-xs font-semibold uppercase tracking-widest mt-3.5"
+                  style={{ color: profile.accentHex }}
                 >
-                  <p className="font-mono text-[11px] sm:text-xs font-medium tracking-widest uppercase text-[#231F1A]">
-                    Singapore City Gallery — Official Love Language Specimen
-                  </p>
-                  <p
-                    className="font-mono text-[11px] tracking-wider mt-0.5 font-medium"
+                  {profile.language}
+                </p>
+                <h1 className="font-serif text-2xl sm:text-[1.6rem] md:text-[1.75rem] font-bold text-[#231F1A] mt-1 leading-tight text-balance">
+                  {profile.archetype}
+                </h1>
+              </div>
+
+              {/* Right Column: Your Vibe & Your Impact */}
+              <div className="sm:col-span-7 space-y-3.5 text-left">
+                <div>
+                  <h2
+                    className="font-mono text-[11px] uppercase tracking-widest font-semibold mb-1"
                     style={{ color: profile.accentHex }}
                   >
-                    {profile.specimenCode}
+                    Your Vibe
+                  </h2>
+                  <p className="text-[14px] sm:text-[14.5px] md:text-[15px] text-[#2D2822] leading-relaxed">
+                    {profile.vibe}
                   </p>
                 </div>
 
-                {/* Card Body */}
-                <div className="p-5 sm:p-7">
-                  {/* Archetype Stamp Emblem */}
-                  <div className="flex justify-center">
-                    <LoveLanguageStampSvg
-                      language={profile.id}
-                      className="w-32 h-32 sm:w-36 sm:h-36 drop-shadow-[0_3px_0_rgba(35,31,26,0.12)]"
-                    />
-                  </div>
-
-                  {/* Love Language Title & Archetype Subtitle */}
-                  <div className="text-center mt-4 pb-5 border-b border-[#E3D9C6]">
-                    <p
-                      className="font-mono text-xs sm:text-[13px] font-semibold uppercase tracking-widest"
-                      style={{ color: profile.accentHex }}
-                    >
-                      {profile.language}
-                    </p>
-                    <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#231F1A] mt-1 leading-tight text-balance">
-                      {profile.archetype}
-                    </h1>
-                  </div>
-
-                  {/* Vibe & Impact Prose */}
-                  <div className="mt-5 space-y-4 text-left">
-                    <div>
-                      <h2
-                        className="font-mono text-xs uppercase tracking-widest font-semibold mb-1.5"
-                        style={{ color: profile.accentHex }}
-                      >
-                        Your Vibe
-                      </h2>
-                      <p className="text-[15px] sm:text-base text-[#2D2822] leading-relaxed">
-                        {profile.vibe}
-                      </p>
-                    </div>
-
-                    <div className="pt-3 border-t border-[#ECE4D3]">
-                      <h2
-                        className="font-mono text-xs uppercase tracking-widest font-semibold mb-1.5"
-                        style={{ color: profile.accentHex }}
-                      >
-                        Your Impact
-                      </h2>
-                      <p className="text-[15px] sm:text-base text-[#2D2822] leading-relaxed">
-                        {profile.impact}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Card Footer Watermark */}
-                <div className="bg-[#231F1A] px-4 py-2.5 text-center">
-                  <p className="font-mono text-[11px] sm:text-xs text-[#F7F2E7] tracking-wide">
-                    {GALLERY_INFO.campaignUrlDisplay}
+                <div className="pt-3 border-t border-[#ECE4D3]">
+                  <h2
+                    className="font-mono text-[11px] uppercase tracking-widest font-semibold mb-1"
+                    style={{ color: profile.accentHex }}
+                  >
+                    Your Impact
+                  </h2>
+                  <p className="text-[14px] sm:text-[14.5px] md:text-[15px] text-[#2D2822] leading-relaxed">
+                    {profile.impact}
                   </p>
                 </div>
               </div>
-            </article>
-          </div>
+            </div>
 
-          {/* RIGHT COLUMN: Compare Trade-Offs Module & End-of-Quiz CTAs */}
-          <div className="lg:col-span-6 space-y-6 max-w-xl mx-auto lg:max-w-none w-full">
-            {/* Primary & Utility Action Buttons */}
+            {/* Card Footer Watermark */}
+            <div className="bg-[#231F1A] px-4 py-2 sm:py-2.5 text-center shrink-0">
+              <p className="font-mono text-[11px] sm:text-xs text-[#F7F2E7] tracking-wide">
+                {GALLERY_INFO.campaignUrlDisplay}
+              </p>
+            </div>
+          </div>
+        </article>
+
+        {/* BOTTOM 2-COLUMN WORKSPACE: Actions & Friend Comparison */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+          {/* LEFT COLUMN: Share, Save & Visit Gallery CTAs */}
+          <div className="lg:col-span-5 space-y-6">
             <section className="card-stock border border-[#231F1A] rounded-2xl p-5 sm:p-6 shadow-[4px_4px_0_#D9CDB8]">
               <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#231F1A]">
                 Share &amp; Keep Your Specimen
               </h2>
               <p className="text-sm text-[#5C5347] mt-1 leading-relaxed">
-                Pass it on to your kakis and compare how you each love Singapore back.
+                Pass your 4:3 card on to your kakis and compare how you each love Singapore back.
               </p>
 
-              <div className="mt-4 flex flex-col sm:flex-row gap-3">
+              <div className="mt-4 flex flex-col gap-3">
                 <button
                   type="button"
                   onClick={handleShareWithKakis}
-                  className="stamp-btn flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-[#B84A39] hover:bg-[#A33F30] text-[#FCF9F2] font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border border-[#231F1A] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1F5E5B] focus-visible:ring-offset-2 whitespace-nowrap"
+                  disabled={isSharing}
+                  className="stamp-btn w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#B84A39] hover:bg-[#A33F30] text-[#FCF9F2] font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border border-[#231F1A] cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1F5E5B] focus-visible:ring-offset-2 whitespace-nowrap"
                 >
                   <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Share with Your Kakis</span>
+                  <span>{isSharing ? 'Preparing Card…' : 'Share with Your Kakis'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDownloadCard}
                   disabled={isDownloading}
-                  className="stamp-btn-secondary min-h-[48px] px-5 py-3 rounded-xl bg-[#F3EBD8] hover:bg-[#EAE0C8] text-[#231F1A] font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border border-[#231F1A] cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1F5E5B] focus-visible:ring-offset-2 whitespace-nowrap"
+                  className="stamp-btn-secondary w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#F3EBD8] hover:bg-[#EAE0C8] text-[#231F1A] font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border border-[#231F1A] cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1F5E5B] focus-visible:ring-offset-2 whitespace-nowrap"
                 >
                   <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{isDownloading ? 'Saving…' : 'Save Result Card'}</span>
@@ -229,17 +279,43 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
               </div>
             </section>
 
-            {/* Interactive "Compare Trade-Offs with a Friend" Module */}
+            {/* Secondary CTA: Visit Singapore City Gallery */}
             <section className="card-stock border border-[#231F1A] rounded-2xl p-5 sm:p-6 shadow-[4px_4px_0_#D9CDB8]">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#1F5E5B] font-medium">
-                    City Coexistence Matrix
-                  </p>
-                  <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#231F1A] mt-0.5">
-                    Compare Trade-Offs with a Friend
-                  </h2>
-                </div>
+              <h2 className="font-serif text-lg sm:text-xl font-semibold text-[#231F1A]">
+                See How Singapore Balances Every Trade-Off
+              </h2>
+              <p className="text-sm text-[#5C5347] mt-1 leading-relaxed">
+                Explore interactive models, historic shophouse stories, and future island blueprints in person at the
+                revamped gallery.
+              </p>
+
+              <div className="mt-4">
+                <a
+                  href={GALLERY_INFO.mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="stamp-btn w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#1F5E5B] hover:bg-[#174A47] text-[#FCF9F2] font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border border-[#231F1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C87D32] focus-visible:ring-offset-2 whitespace-nowrap"
+                >
+                  <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Visit Singapore City Gallery</span>
+                </a>
+                <p className="mt-2.5 text-center text-xs text-[#5C5347] leading-relaxed">
+                  Free admission • Mon–Sat, 9am–5pm (Closed Sun &amp; PH) • 45 Maxwell Rd, S069118
+                </p>
+              </div>
+            </section>
+          </div>
+
+          {/* RIGHT COLUMN: Interactive "Compare Trade-Offs with a Friend" Module */}
+          <div className="lg:col-span-7 space-y-5">
+            <section className="card-stock border border-[#231F1A] rounded-2xl p-5 sm:p-6 shadow-[4px_4px_0_#D9CDB8]">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-widest text-[#1F5E5B] font-medium">
+                  City Coexistence Matrix
+                </p>
+                <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#231F1A] mt-0.5">
+                  Compare Trade-Offs with a Friend
+                </h2>
               </div>
 
               <p className="text-sm text-[#5C5347] mt-1.5 leading-relaxed">
@@ -311,32 +387,6 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({ winner, onRetake }) 
                   </p>
                 </div>
               </motion.div>
-            </section>
-
-            {/* Secondary CTA: Visit Singapore City Gallery */}
-            <section className="card-stock border border-[#231F1A] rounded-2xl p-5 sm:p-6 shadow-[4px_4px_0_#D9CDB8]">
-              <h2 className="font-serif text-lg sm:text-xl font-semibold text-[#231F1A]">
-                See How Singapore Balances Every Trade-Off
-              </h2>
-              <p className="text-sm text-[#5C5347] mt-1 leading-relaxed">
-                Explore interactive models, historic shophouse stories, and future island blueprints in person at the
-                revamped gallery.
-              </p>
-
-              <div className="mt-4">
-                <a
-                  href={GALLERY_INFO.mapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="stamp-btn w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#1F5E5B] hover:bg-[#174A47] text-[#FCF9F2] font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border border-[#231F1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C87D32] focus-visible:ring-offset-2 whitespace-nowrap"
-                >
-                  <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Visit Singapore City Gallery</span>
-                </a>
-                <p className="mt-2.5 text-center text-xs text-[#5C5347] leading-relaxed">
-                  Free admission • Mon–Sat, 9am–5pm (Closed Sun &amp; PH) • 45 Maxwell Rd, S069118
-                </p>
-              </div>
             </section>
 
             {/* Subtle Retake Quiz Link */}
